@@ -1,0 +1,4 @@
+# Your own settings and passwords, kept out of git
+/creds.conf
+/install.conf
+archsetup*.log
