@@ -71,26 +71,74 @@ on_error() {
 }
 trap 'on_error "$LINENO" "$BASH_COMMAND"' ERR
 
+REBOOT_DELAY=${REBOOT_DELAY:-20}
+
+# Unmount the new system cleanly and restart into it.
+reboot_now() {
+    info "Unmounting the new system and restarting..."
+    run sync
+    if (( DRY_RUN )); then
+        run umount -R /mnt
+    else
+        umount -R /mnt || true
+    fi
+    if [[ "$ENCRYPT" == "yes" ]]; then
+        run cryptsetup close "$CRYPT_NAME" || true
+    fi
+    run reboot
+}
+
+# Count down on one line. Returns 0 when it reaches zero, 1 if a key was pressed.
+countdown() {
+    local seconds=$1 key
+    if [[ -t 0 ]]; then
+        # Ignore keys that were pressed while the install was running
+        while read -rsn1 -t 0.01 key; do :; done
+    fi
+    while (( seconds > 0 )); do
+        local unit=seconds
+        (( seconds == 1 )) && unit=second
+        printf '\r\033[2K%sRestarting in %2d %s...%s (press any key to cancel)' \
+            "${C_GREEN}${C_BOLD}" "$seconds" "$unit" "${C_RESET}"
+        if [[ -t 0 ]]; then
+            if read -rsn1 -t 1 key; then
+                printf '\n'
+                return 1
+            fi
+        else
+            sleep 1
+        fi
+        seconds=$((seconds - 1))
+    done
+    printf '\r\033[2K%sRestarting now.%s\n' "${C_GREEN}${C_BOLD}" "${C_RESET}"
+}
+
 finish_menu() {
-    banner "$C_MAGENTA" "Installation complete!"
+    banner "$C_MAGENTA" "Arch Linux has been installed!"
     echo "The log and the settings used are saved in /var/log/archsetup/ on the new system."
-    if (( SILENT || DRY_RUN )); then
-        echo "Run 'umount -R /mnt' and 'reboot' to start your new system."
+    echo "Remove the installation USB stick when the screen goes dark, so the computer"
+    echo "starts your new system instead of the installer."
+    echo
+
+    if countdown "$REBOOT_DELAY"; then
+        reboot_now
+        return 0
+    fi
+
+    echo "Restart cancelled."
+    if (( SILENT )); then
+        echo "Run 'umount -R /mnt' and 'reboot' when you are ready."
         return 0
     fi
     echo "What next?"
-    select_option "Reboot into the new system" "Open a shell in the new system (arch-chroot)" "Exit to the live environment"
+    select_option "Restart into the new system now" "Open a shell in the new system (arch-chroot)" "Exit to the live environment"
     case $SELECTED in
         0)
-            umount -R /mnt || true
-            if [[ "$ENCRYPT" == "yes" ]]; then
-                cryptsetup close "$CRYPT_NAME" || true
-            fi
-            reboot
+            reboot_now
             ;;
         1)
             echo "Type 'exit' to leave. Then run 'umount -R /mnt' and 'reboot'."
-            arch-chroot /mnt || true
+            run arch-chroot /mnt || true
             ;;
         2)
             echo "Run 'umount -R /mnt' and 'reboot' when you are ready."

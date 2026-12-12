@@ -65,7 +65,10 @@ If you have a wired Ethernet connection, skip to Step 2.
    set the **Disk** and the **User**. When everything looks right, choose **Install**, then
    type `YES` to confirm that the disk may be erased.
 
-4. When it finishes, choose **Reboot into the new system**.
+4. When it finishes, the script tells you Arch Linux has been installed and restarts the
+   computer after 20 seconds. Remove the USB stick when the screen goes dark. Press any key
+   during the countdown to cancel; you can then restart, open a shell in the new system,
+   or go back to the live environment.
 
 #### Options
 
