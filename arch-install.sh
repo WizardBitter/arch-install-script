@@ -64,12 +64,25 @@ LOG_FILE=${LOG_FILE:-/tmp/archsetup.log}
 exec > >(tee -a "$LOG_FILE") 2>&1
 
 on_error() {
-    local line=$1 cmd=$2
-    printf '\n%sERROR:%s the install stopped at line %s: %s\n' "${C_RED}${C_BOLD}" "${C_RESET}" "$line" "$cmd" >&2
+    local status=$1 cmd=$2
+    # When the failing command ran through run(), show the real command
+    if [[ "$cmd" == '"$@"' || "$cmd" == *'| "$@"' ]] && [[ -n "$LAST_RUN_CMD" ]]; then
+        cmd=$LAST_RUN_CMD
+    fi
+    # Report the first caller that is not one of the run() helpers
+    local i where=""
+    for (( i = 1; i < ${#FUNCNAME[@]}; i++ )); do
+        case ${FUNCNAME[$i]} in run|run_with_input|in_chroot) continue;; esac
+        where="${BASH_SOURCE[$i]#"${SCRIPT_DIR}/"} line ${BASH_LINENO[$((i - 1))]}, in ${FUNCNAME[$i]}"
+        break
+    done
+    printf '\n%sERROR:%s this command failed (exit code %s):\n    %s\n' \
+        "${C_RED}${C_BOLD}" "${C_RESET}" "$status" "$cmd" >&2
+    [[ -n "$where" ]] && printf '  at %s\n' "$where" >&2
     printf 'The full log is in %s.\n' "$LOG_FILE" >&2
     printf 'Anything already mounted is still under /mnt, so you can look around.\n' >&2
 }
-trap 'on_error "$LINENO" "$BASH_COMMAND"' ERR
+trap 'on_error "$?" "$BASH_COMMAND"' ERR
 
 REBOOT_DELAY=${REBOOT_DELAY:-20}
 

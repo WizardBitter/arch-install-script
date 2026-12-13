@@ -11,6 +11,7 @@ C_CYAN=$'\033[36m'
 C_RESET=$'\033[0m'
 
 DRY_RUN=${DRY_RUN:-0}
+LAST_RUN_CMD=""
 SILENT=${SILENT:-0}
 
 info() { printf '%s::%s %s\n' "${C_GREEN}${C_BOLD}" "${C_RESET}" "$*"; }
@@ -43,6 +44,7 @@ run() {
     if (( DRY_RUN )); then
         printf '%s[dry-run]%s %s\n' "${C_CYAN}" "${C_RESET}" "$(quote_cmd "$@")"
     else
+        LAST_RUN_CMD=$(quote_cmd "$@")
         "$@"
     fi
 }
@@ -54,6 +56,7 @@ run_with_input() {
     if (( DRY_RUN )); then
         printf '%s[dry-run]%s %s  (secret on stdin)\n' "${C_CYAN}" "${C_RESET}" "$(quote_cmd "$@")"
     else
+        LAST_RUN_CMD=$(quote_cmd "$@")
         printf '%s' "$input" | "$@"
     fi
 }
