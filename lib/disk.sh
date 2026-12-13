@@ -24,40 +24,153 @@ partition_path() {
     fi
 }
 
-# Undo mounts and open LUKS containers left over from an earlier attempt.
-release_target() {
+# Everything on DISK (the disk, its partitions and anything stacked on them,
+# such as LUKS, LVM or RAID), deepest first, as "path type" lines.
+disk_tree_deepest_first() {
+    { lsblk -nrpo NAME,TYPE "$DISK" 2>/dev/null || true; } | tac | awk '!seen[$1]++'
+}
+
+# Is this device mounted anywhere or used as swap?
+device_in_use() {
+    local dev=$1
+    findmnt -rn -S "$dev" >/dev/null 2>&1 && return 0
+    swapon --show=NAME --noheadings 2>/dev/null | grep -qxF "$dev" && return 0
+    return 1
+}
+
+# Free everything on DISK so its partition table can be replaced: unmount it,
+# turn off swap on it, and close any LUKS, LVM or RAID devices on it. Old
+# installs (and the live ISO, which turns on LVM and RAID it finds) often
+# leave something like this behind.
+release_disk() {
+    info "Making sure nothing on ${DISK} is in use"
     if (( DRY_RUN )); then
         run umount -R /mnt
-        run cryptsetup close "$CRYPT_NAME"
+        info "(dry run) Would also unmount, turn off swap and close LUKS/LVM/RAID devices on ${DISK}"
         return 0
     fi
-    swapoff -a 2>/dev/null || true
+
     umount -R /mnt 2>/dev/null || true
-    cryptsetup close "$CRYPT_NAME" 2>/dev/null || true
+
+    # Turn off LVM volume groups that live on this disk
+    if command -v pvs >/dev/null; then
+        local part vg
+        while read -r part _; do
+            vg=$(pvs --noheadings -o vg_name "$part" 2>/dev/null | awk 'NR==1{print $1}' || true)
+            if [[ -n "$vg" ]]; then
+                info "Deactivating LVM volume group ${vg}"
+                vgchange -an "$vg" >/dev/null 2>&1 || warn "Could not deactivate volume group ${vg}"
+            fi
+        done < <({ lsblk -nrpo NAME,TYPE "$DISK" 2>/dev/null || true; } | awk '$2=="part"')
+    fi
+
+    local name type target
+    while read -r name type; do
+        # Unmount every place it is mounted (deepest mount first)
+        while IFS= read -r target; do
+            [[ -n "$target" ]] || continue
+            target=$(printf '%b' "$target")   # findmnt escapes spaces as \x20
+            info "Unmounting ${target} (${name})"
+            # No lazy unmount: it would hide the mount while the disk stays busy
+            umount -R "$target" 2>/dev/null || warn "Could not unmount ${target} (something is using it)"
+        done < <({ findmnt -rn -o TARGET -S "$name" 2>/dev/null || true; } | sort -r)
+
+        if swapon --show=NAME --noheadings 2>/dev/null | grep -qxF "$name"; then
+            info "Turning off swap on ${name}"
+            swapoff "$name" || warn "Could not turn off swap on ${name}"
+        fi
+
+        [[ "$name" == "$DISK" ]] && continue
+        case $type in
+            crypt)
+                info "Closing encrypted volume ${name}"
+                cryptsetup close "${name##*/}" 2>/dev/null || warn "Could not close ${name}"
+                ;;
+            lvm|dm)
+                info "Removing device-mapper device ${name}"
+                dmsetup remove "${name##*/}" 2>/dev/null || warn "Could not remove ${name}"
+                ;;
+            raid*)
+                info "Stopping RAID array ${name}"
+                mdadm --stop "$name" 2>/dev/null || warn "Could not stop ${name}"
+                ;;
+        esac
+    done < <(disk_tree_deepest_first)
+}
+
+# Stop BEFORE erasing anything if part of the disk is still in use.
+check_disk_free() {
+    (( DRY_RUN )) && return 0
+    local busy=() name type
+    while read -r name type; do
+        if [[ "$name" != "$DISK" && "$type" != "part" ]]; then
+            busy+=("${name} (${type} device)")
+        elif device_in_use "$name"; then
+            busy+=("${name} (mounted or used as swap)")
+        fi
+    done < <(lsblk -nrpo NAME,TYPE "$DISK" 2>/dev/null || true)
+
+    if (( ${#busy[@]} )); then
+        printf '  - %s\n' "${busy[@]}" >&2
+        die "Parts of ${DISK} are still in use and could not be released (listed above).
+Nothing has been erased. Reboot the live ISO and run the script again;
+if it happens again, run 'lsblk ${DISK}' to see what is using the disk."
+    fi
+}
+
+# Tell the kernel about the new partitions and wait until they exist.
+reread_partitions() {
+    if (( DRY_RUN )); then
+        run partprobe "$DISK"
+        return 0
+    fi
+    local attempt output=""
+    for attempt in 1 2 3 4 5; do
+        if output=$(partprobe "$DISK" 2>&1) || output=$(partx -u "$DISK" 2>&1); then
+            break
+        fi
+        sleep 1
+    done
+    udevadm settle 2>/dev/null || true
+
+    for attempt in $(seq 1 20); do
+        [[ -b "$BOOT_PART" && -b "$ROOT_PART" ]] && return 0
+        sleep 0.5
+    done
+    [[ -n "$output" ]] && printf '%s\n' "$output" >&2
+    die "The new partitions on ${DISK} did not appear (${BOOT_PART}, ${ROOT_PART}).
+The kernel is still using the old partition table. Reboot the live ISO and run the script again."
 }
 
 partition_disk() {
     banner "$C_CYAN" "Partitioning ${DISK}"
-    release_target
+    release_disk
+    check_disk_free
+
+    # Erase old filesystem, LUKS, LVM and RAID signatures first, so nothing on
+    # the old partitions can be found and switched on again.
+    local part
+    while read -r part _; do
+        run wipefs -af "$part"
+    done < <({ lsblk -nrpo NAME,TYPE "$DISK" 2>/dev/null || true; } | awk '$2=="part"')
     run wipefs -af "$DISK"
     run sgdisk -Z "$DISK"
     run sgdisk -a 2048 -o "$DISK"
 
     if is_uefi; then
-        run sgdisk -n 1::+1GiB --typecode=1:ef00 --change-name=1:EFIBOOT "$DISK"
-        run sgdisk -n 2::-0    --typecode=2:8300 --change-name=2:ROOT    "$DISK"
         BOOT_PART=$(partition_path "$DISK" 1)
         ROOT_PART=$(partition_path "$DISK" 2)
+        run sgdisk -n 1::+1GiB --typecode=1:ef00 --change-name=1:EFIBOOT "$DISK"
+        run sgdisk -n 2::-0    --typecode=2:8300 --change-name=2:ROOT    "$DISK"
     else
+        BOOT_PART=$(partition_path "$DISK" 2)
+        ROOT_PART=$(partition_path "$DISK" 3)
         run sgdisk -n 1::+1M   --typecode=1:ef02 --change-name=1:BIOSBOOT "$DISK"
         run sgdisk -n 2::+1GiB --typecode=2:ef00 --change-name=2:EFIBOOT  "$DISK"
         run sgdisk -n 3::-0    --typecode=3:8300 --change-name=3:ROOT     "$DISK"
         run sgdisk -A 1:set:2 "$DISK"   # legacy BIOS bootable flag (some firmware needs one)
-        BOOT_PART=$(partition_path "$DISK" 2)
-        ROOT_PART=$(partition_path "$DISK" 3)
     fi
-    run partprobe "$DISK"
-    run udevadm settle
+    reread_partitions
 }
 
 format_and_mount() {
