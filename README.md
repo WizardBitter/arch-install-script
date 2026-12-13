@@ -119,22 +119,52 @@ lib/bootloader.sh    systemd-boot and GRUB
 profiles/*.sh        one file per desktop: packages and services
 ```
 
-### Step 3: Post-Installation (Optional)
+### Step 3: After the First Start-Up (Recommended)
 
-After rebooting into your new Arch Linux system, enhance your setup with these tools:
+Your new system is a clean base. To add apps, tweaks and drivers, log in as the user you
+created (not root) and use one of these tools:
 
-- **Arch Linux Package Installer Script** (by WizardBitter):
-  - Follow the README: [github.com/WizardBitter/arch-package-installer](https://github.com/WizardBitter/arch-package-installer)
+#### Option 1: Chris Titus Tech's linutil, from the AUR
+
+[linutil](https://github.com/ChrisTitusTech/linutil) is a menu-driven toolbox for setting up
+Linux: apps, gaming, desktop tweaks, system updates and more. Installing it from the
+[AUR](https://wiki.archlinux.org/title/Arch_User_Repository) makes it a normal package that
+updates along with the rest of your system.
+
+`base-devel` and `git` are already installed, so you can build it right away:
+
+```bash
+git clone https://aur.archlinux.org/linutil-bin.git
+cd linutil-bin
+makepkg -si
+linutil
+```
+
+- `linutil-bin` is the pre-built release and installs fastest. Use `linutil` instead to build
+  the same release from source.
+- If you already use an AUR helper such as `paru` or `yay`, it's one command:
+  `paru -S linutil-bin` (or `yay -S linutil-bin`).
+- Run `makepkg` as your normal user, not as root; it will ask for your password when it
+  needs `sudo`.
+
+#### Option 2: Arch Linux Package Installer (by WizardBitter)
+
+My own companion tool for installing a set of everyday packages on a fresh Arch system.
+See its README for how to run it:
+[github.com/WizardBitter/arch-package-installer](https://github.com/WizardBitter/arch-package-installer)
+
+#### Other tools
 
 - **XeroLinux Toolkit (XAPI)**:
    ```bash
    bash -c "$(curl -fsSL https://xerolinux.xyz/script/xapi.sh)"
    ```
-
-- **Chris Titus Tech’s Linux Utility (linutil)**:
+- **linutil without installing it** (runs the latest version straight from the web):
    ```bash
    curl -fsSL https://christitus.com/linux | sh
    ```
+
+These last two download and run a script from the internet; read it first if you are unsure.
 
 ### Step 4: Enjoy Your Arch Linux System!
 
