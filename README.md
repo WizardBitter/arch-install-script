@@ -52,7 +52,7 @@ If you have a wired Ethernet connection, skip to Step 2.
 1. Install `git` and clone the repository:
    ```bash
    pacman -Sy git --noconfirm
-   git clone https://github.com/WizardBitter/arch-install-script.git
+   git clone https://github.com/waarmachine/arch-install-script.git
    cd arch-install-script
    ```
 
@@ -147,11 +147,11 @@ linutil
 - Run `makepkg` as your normal user, not as root; it will ask for your password when it
   needs `sudo`.
 
-#### Option 2: Arch Linux Package Installer (by WizardBitter)
+#### Option 2: Arch Linux Package Installer (by waarmachine)
 
 My own companion tool for installing a set of everyday packages on a fresh Arch system.
 See its README for how to run it:
-[github.com/WizardBitter/arch-package-installer](https://github.com/WizardBitter/arch-package-installer)
+[github.com/waarmachine/arch-package-installer](https://github.com/waarmachine/arch-package-installer)
 
 #### Other tools
 
